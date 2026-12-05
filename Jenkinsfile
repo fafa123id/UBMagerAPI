@@ -1,36 +1,50 @@
 pipeline {
-    
     agent any
-    
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        APP_NAME = 'ubmager'
+    }
+
     stages {
-        stage('Checkout Code from GitHub') {
+        stage('Checkout') {
             steps {
-                echo 'Mengambil kode terbaru...'
                 checkout scm
             }
         }
 
-        stage('Create .env from Credentials') {
+        stage('Prepare Env') {
             steps {
-                withCredentials([file(credentialsId: 'ubmager-env-dev', variable: 'DOTENV_FILE')]) {
-                    sh "cp \$DOTENV_FILE .env"
+                withCredentials([
+                    file(credentialsId: 'ubmager-env-dev', variable: 'DOTENV_FILE')
+                ]) {
+                    sh '''
+                        set -eu
+                        [ -s "$DOTENV_FILE" ] || { echo "ERROR: credential .env kosong atau tidak ada"; exit 1; }
+                        install -m 600 "$DOTENV_FILE" .env
+                    '''
                 }
-                
             }
         }
 
-        stage('Build and Deploy Application') {
+        stage('Build Image') {
             steps {
-                echo 'Menghapus Image Lama'
-                sh 'docker compose down --remove-orphans'
-                echo '--- MEMBANGUN IMAGE APLIKASI BARU ---'
-                sh 'docker compose build'
+                sh 'docker compose -p "$APP_NAME" build'
+            }
+        }
 
-                echo '--- MEN-DEPLOY SEMUA LAYANAN ---'
-                sh 'docker compose up -d'
-
-                echo '--- MEMBERSIHKAN IMAGE DOCKER LAMA ---'
-                sh 'docker image prune -f'
+        stage('Deploy') {
+            steps {
+                sh '''
+                    set -eu
+                    docker compose -p "$APP_NAME" up -d --remove-orphans
+                    docker compose -p "$APP_NAME" ps
+                    docker image prune -f
+                '''
             }
         }
     }

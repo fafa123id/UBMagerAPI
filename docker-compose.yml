@@ -1,8 +1,16 @@
+networks:
+  shared-network:
+    external: true
+
+volumes:
+  laravel_storage:
+
 services:
   app-ubmager:
     build:
       context: .
       dockerfile: Dockerfile
+      target: app
     container_name: ubmager_app
     restart: unless-stopped
     working_dir: /var/www/UBMagerAPI
@@ -10,12 +18,14 @@ services:
       - ./.env
     volumes:
       - laravel_storage:/var/www/UBMagerAPI/storage
-      - laravel_cache:/var/www/UBMagerAPI/bootstrap/cache
-      - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
     networks:
       - shared-network
+
   web-ubmager:
-    image: nginx:alpine
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
     container_name: ubmager_web
     restart: unless-stopped
     environment:
@@ -23,16 +33,17 @@ services:
       - LETSENCRYPT_HOST=dev-api-ubmager.weboss.cloud
       - LETSENCRYPT_EMAIL=ahmadfauzanroziqin@gmail.com
     volumes:
-      - .:/var/www/UBMagerAPI
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - laravel_storage:/var/www/UBMagerAPI/storage:ro
     depends_on:
       - app-ubmager
     networks:
       - shared-network
-  worker-ubmager: 
+
+  worker-ubmager:
     build:
       context: .
       dockerfile: Dockerfile
+      target: app
     container_name: ubmager_queue
     restart: unless-stopped
     command: /usr/bin/supervisord -c /etc/supervisor/supervisord.conf
@@ -40,33 +51,24 @@ services:
     working_dir: /var/www/UBMagerAPI
     volumes:
       - laravel_storage:/var/www/UBMagerAPI/storage
-      - laravel_cache:/var/www/UBMagerAPI/bootstrap/cache
-      - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
     networks:
-      - shared-network 
+      - shared-network
     depends_on:
       - app-ubmager
+
   scheduler-ubmager:
     build:
       context: .
       dockerfile: Dockerfile
+      target: app
     container_name: ubmager_scheduler
     restart: unless-stopped
     command: php artisan schedule:work
     env_file: ./.env
     working_dir: /var/www/UBMagerAPI
-    volumes:    
+    volumes:
       - laravel_storage:/var/www/UBMagerAPI/storage
-      - laravel_cache:/var/www/UBMagerAPI/bootstrap/cache
-      - ./uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
     networks:
       - shared-network
     depends_on:
       - app-ubmager
-networks:
-  shared-network:
-    external: true
-
-volumes:
-  laravel_storage:
-  laravel_cache:
