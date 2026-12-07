@@ -32,6 +32,16 @@ class UserRepository implements UserRepositoryInterface
     public function delete($id)
     {
         $user = User::findOrFail($id);
+
+        $hasHistory = $user->transaction()->exists()
+            || $user->product()->withTrashed()->exists();
+
+        if ($hasHistory) {
+            return response()->json([
+                'message' => 'User has transaction or product history and cannot be deleted.',
+            ], 409);
+        }
+
         $user->delete();
         return response()->json(['message' => 'User deleted successfully'], 200);
     }

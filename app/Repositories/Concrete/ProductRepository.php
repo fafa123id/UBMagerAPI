@@ -5,11 +5,20 @@ use App\Http\Resources\failReturn;
 use App\Http\Resources\ProductResource;
 use App\Http\Resources\successReturn;
 use App\Models\Product;
+use App\Models\Transaction;
 use App\Repositories\Abstract\ProductRepositoryInterface;
-use Illuminate\Support\Facades\Storage;
+use App\Services\CheckoutService;
+use Illuminate\Support\Facades\DB;
 
 class ProductRepository implements ProductRepositoryInterface
 {
+    private const UNPAID_ORDER_STATUSES = ['pending'];
+    private const ONGOING_ORDER_STATUSES = ['pending_review', 'processing', 'processed'];
+
+    public function __construct(private CheckoutService $checkoutService)
+    {
+    }
+
     private function buildQuery($type, $category, $query)
     {
         $products = Product::with(['user', 'ratings']);
@@ -106,7 +115,7 @@ class ProductRepository implements ProductRepositoryInterface
         );
     }
 
-    public function delete($id)
+    public function delete($id, bool $force = false)
     {
         $product = $this->tryCatch($id);
         if (!$product) {
@@ -115,19 +124,52 @@ class ProductRepository implements ProductRepositoryInterface
                 'status' => 404,
             ]);
         }
-        Storage::disk('s3')->delete($product->image1);
-        
-        if ($product->image2!== null) {
-            Storage::disk('s3')->delete($product->image2);
+
+        $unpaidCount = $product->orders()->whereIn('status', self::UNPAID_ORDER_STATUSES)->count();
+        $ongoingCount = $product->orders()->whereIn('status', self::ONGOING_ORDER_STATUSES)->count();
+
+        if (!$force && ($unpaidCount > 0 || $ongoingCount > 0)) {
+            return new failReturn([
+                'status' => 409,
+                'message' => 'Product still has active orders. Resend with force=true to delete it anyway: unpaid orders will be cancelled and paid orders must still be completed.',
+                'data' => [
+                    'unpaid_orders' => $unpaidCount,
+                    'ongoing_orders' => $ongoingCount,
+                ],
+            ]);
         }
-        if ($product->image3!== null) {
-            Storage::disk('s3')->delete($product->image3);
+
+        $cancelledReceipts = DB::transaction(function () use ($product) {
+            $product = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+
+            $product->carts()->delete();
+            $product->favorites()->delete();
+            $product->nego()->whereIn('status', ['pending', 'accepted'])->update(['status' => 'cancelled']);
+            $product->delete();
+
+            $transactions = Transaction::whereIn(
+                'id',
+                $product->orders()->whereIn('status', self::UNPAID_ORDER_STATUSES)->select('transaction_id')
+            )->where('status', 'pending')->get();
+
+            return $transactions
+                ->filter(fn (Transaction $transaction) => $this->checkoutService->cancel($transaction))
+                ->pluck('receipt')
+                ->all();
+        });
+
+        foreach ($cancelledReceipts as $receipt) {
+            $this->checkoutService->cancelAtGateway($receipt);
         }
-        $product->delete();
+
         return new successReturn(
             [
                 'status' => 200,
-                'message' => 'Product deleted successfully'
+                'message' => 'Product deleted successfully',
+                'data' => [
+                    'cancelled_transactions' => count($cancelledReceipts),
+                    'ongoing_orders' => $ongoingCount,
+                ],
             ]
         );
     }

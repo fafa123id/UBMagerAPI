@@ -3,9 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Product extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = ['name', 'type', 'category', 'quantity', 'price', 'description', 'status', 'user_id', 'image1', 'image2', 'image3'];
     public function user()
     {

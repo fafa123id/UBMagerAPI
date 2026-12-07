@@ -244,11 +244,13 @@ class ProductController extends Controller
      * 
      * Remove the specified product by ID for seller.
      * This method allows the authenticated user to delete a product by its ID.
+     * Returns 409 while the product still has active orders unless `force` is true.
+     * With `force`, unpaid transactions are cancelled and paid orders continue to completion.
      * @authenticated
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
-        return $this->products->delete($id);
+        return $this->products->delete($id, $request->boolean('force'));
     }
     public function isFavorited($id)
     {

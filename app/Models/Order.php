@@ -11,6 +11,8 @@ class Order extends Model
         'transaction_id',
         'product_id',
         'nego_id',
+        'product_name',
+        'unit_price',
         'quantity',
         'total_price',
         'status',
@@ -18,7 +20,7 @@ class Order extends Model
         'is_rated',
     ];
     protected $casts = [
-        'price' => 'decimal:2'
+        'unit_price' => 'decimal:2',
     ];
     public function user()
     {
@@ -32,7 +34,7 @@ class Order extends Model
 
     public function product()
     {
-        return $this->belongsTo(Product::class); // ✅ pakai belongsTo, bukan hasOne
+        return $this->belongsTo(Product::class)->withTrashed(); // ✅ pakai belongsTo, bukan hasOne
     }
     public function nego()
     {
