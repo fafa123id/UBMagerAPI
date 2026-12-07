@@ -22,7 +22,10 @@ services:
       - shared-network
 
   web-ubmager:
-    image: nginx:alpine
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
     container_name: ubmager_web
     restart: unless-stopped
     environment:
