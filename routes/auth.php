@@ -30,7 +30,7 @@ Route::post('/set-password', [userController::class, 'addPassword'])
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
     ->middleware('auth:api')
     ->name('logout');
-Route::post('/refresh ', [AuthenticatedSessionController::class, 'refresh'])
+Route::post('/refresh', [AuthenticatedSessionController::class, 'refresh'])
     ->name('refresh');
 Route::get('/me', function () {
     return response(true,200);

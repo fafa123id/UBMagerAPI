@@ -74,7 +74,7 @@ class AuthenticatedSessionController extends Controller
             $refreshToken = $response_token['refresh_token'];
             $token        = $response_token['access_token'];
 
-            [$refreshTokenCookie, $accessTokenCookie] = $this->setCookiesForTokens($token, $refreshToken);
+            [$refreshTokenCookie, $accessTokenCookie] = $this->setCookiesForTokens($token, $refreshToken, $response_token['expires_in'] ?? null);
 
             return response()->json([
                 'access_token' => $token,
@@ -139,35 +139,48 @@ class AuthenticatedSessionController extends Controller
     }
     public function refresh(Request $request): JsonResponse
     {
+        $refreshToken = $request->cookie('refresh_token');
+
+        if (!$refreshToken) {
+            return $this->sessionExpired();
+        }
+
         try {
-            $refreshToken = $request->cookie('refresh_token');
             $tokenResp = $this->refreshToken($refreshToken);
+
             if ($tokenResp->failed()) {
-                return response()->json(
-                    $tokenResp->json() ?? ['message' => 'Gagal mendapatkan token.'],
-                    $tokenResp->status()
-                );
+                return $this->sessionExpired();
             }
+
             $response_token = $tokenResp->json();
-            $refreshToken = $response_token['refresh_token'];
-            $token = $response_token['access_token'];
-
-            [$refreshTokenCookie, $accessTokenCookie] = $this->setCookiesForTokens($token, $refreshToken);
+            [$refreshTokenCookie, $accessTokenCookie] = $this->setCookiesForTokens(
+                $response_token['access_token'],
+                $response_token['refresh_token'],
+                $response_token['expires_in'] ?? null
+            );
 
             return response()->json([
-                'access_token' => $token,
-                'token_type' => $response_token['token_type'],
-                'expires_in' => $response_token['expires_in'],
-            ], $tokenResp->status())->withCookie($refreshTokenCookie)->withCookie($accessTokenCookie);
+                'token_type' => $response_token['token_type'] ?? 'Bearer',
+                'expires_in' => $response_token['expires_in'] ?? null,
+            ], 200)->withCookie($refreshTokenCookie)->withCookie($accessTokenCookie);
         } catch (\Throwable $e) {
+            Log::error('REFRESH EXCEPTION', ['message' => $e->getMessage()]);
+
             return response()->json([
-                'message' => 'Terjadi kesalahan saat meminta token.',
-                'error'   => config('app.debug') ? $e->getMessage() : null,
+                'message' => 'Terjadi kesalahan saat memperbarui sesi.',
             ], 500);
         }
     }
-    private function setCookiesForTokens(string $accessToken, string $refreshToken): array
+
+    private function sessionExpired(): JsonResponse
     {
+        return response()->json(['message' => 'Sesi telah berakhir, silakan masuk kembali.'], 401)
+            ->withCookie(Cookie::forget('refresh_token'))
+            ->withCookie(Cookie::forget('auth_token'));
+    }
+    private function setCookiesForTokens(string $accessToken, string $refreshToken, ?int $expiresIn = null): array
+    {
+        $accessMinutes = max(1, intdiv($expiresIn ?? 900, 60));
         $refreshTokenCookie = cookie(
             'refresh_token',
             $refreshToken,
@@ -182,7 +195,7 @@ class AuthenticatedSessionController extends Controller
         $accessTokenCookie = cookie(
             'auth_token',
             $accessToken,
-            1,
+            $accessMinutes,
             '/',
             config('session.domain'),
             config('session.secure'),
