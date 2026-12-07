@@ -78,11 +78,11 @@ class User extends Authenticatable implements MustVerifyEmail
     }
     public function ordersThroughProducts()
     {
-        return $this->hasManyThrough(Order::class, Product::class, 'user_id', 'product_id', 'id', 'id');
+        return $this->hasManyThrough(Order::class, Product::class, 'user_id', 'product_id', 'id', 'id')->withTrashedParents();
     }
     public function receivedNegos()
     {
-        return $this->hasManyThrough(Nego::class, Product::class, 'user_id', 'product_id');
+        return $this->hasManyThrough(Nego::class, Product::class, 'user_id', 'product_id')->withTrashedParents();
     }
     public function nego()
     {

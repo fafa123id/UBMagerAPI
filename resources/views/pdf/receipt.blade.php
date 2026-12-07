@@ -104,8 +104,8 @@ body{
             <tbody>
                 @foreach ($orders as $order)
                     <tr>
-                        <td>{{ $order->product->name }}</td>
-                        <td>{{ $order->product->user->name }}</td>
+                        <td>{{ $order->product_name ?? $order->product?->name }}</td>
+                        <td>{{ $order->product?->user?->name }}</td>
                         <td>{{ $order->quantity }}</td>
                         <td>Rp {{ number_format($order->quantity ? $order->total_price / $order->quantity : 0, 0, ',', '.') }}</td>
                         <td>Rp {{ number_format($order->total_price, 0, ',', '.') }}</td>

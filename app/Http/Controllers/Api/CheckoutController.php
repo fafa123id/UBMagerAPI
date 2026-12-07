@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Midtrans\Config;
 use Midtrans\Notification;
-use Midtrans\Transaction as MidtransTransaction;
 
 class CheckoutController extends Controller
 {
@@ -258,8 +257,8 @@ class CheckoutController extends Controller
                         return [
                             'id' => $order->id,
                             'product_id' => $order->product_id,
-                            'product_name' => $order->product->name,
-                            'product_image' => $order->product->image1,
+                            'product_name' => $order->product_name ?? $order->product?->name,
+                            'product_image' => $order->product?->image1,
                             'quantity' => $order->quantity,
                             'price' => $order->quantity ? round($order->total_price / $order->quantity, 2) : 0,
                             'total_price' => $order->total_price,
@@ -313,8 +312,8 @@ class CheckoutController extends Controller
                             return [
                                 'id' => $order->id,
                                 'product_id' => $order->product_id,
-                                'product_name' => $order->product->name,
-                                'product_image' => $order->product->image1,
+                                'product_name' => $order->product_name ?? $order->product?->name,
+                                'product_image' => $order->product?->image1,
                                 'quantity' => $order->quantity,
                                 'price' => $order->quantity ? round($order->total_price / $order->quantity, 2) : 0,
                                 'total_price' => $order->total_price,
@@ -377,15 +376,7 @@ class CheckoutController extends Controller
             ], 500);
         }
 
-        try {
-            $status = MidtransTransaction::status($transaction->receipt);
-
-            if (isset($status->transaction_status)) {
-                MidtransTransaction::cancel($transaction->receipt);
-            }
-        } catch (\Exception $midtransError) {
-            Log::warning("Midtrans cancel skipped: " . $midtransError->getMessage());
-        }
+        $this->checkoutService->cancelAtGateway($transaction->receipt);
 
         return response()->json([
             'success' => true,

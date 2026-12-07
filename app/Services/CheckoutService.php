@@ -10,9 +10,11 @@ use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Midtrans\Config;
 use Midtrans\Snap;
+use Midtrans\Transaction as MidtransTransaction;
 
 class CheckoutService
 {
@@ -91,6 +93,8 @@ class CheckoutService
                 'transaction_id' => $transaction->id,
                 'product_id' => $line['product']->id,
                 'nego_id' => $line['nego']?->id,
+                'product_name' => $line['product']->name,
+                'unit_price' => $line['unit_price'],
                 'quantity' => $line['quantity'],
                 'total_price' => $line['subtotal'],
                 'status' => 'pending',
@@ -177,7 +181,13 @@ class CheckoutService
             $transaction->orders()->update(['status' => 'cancelled']);
             $transaction->update(['status' => 'cancelled', 'link_payment' => null]);
 
+            $activeProductIds = Product::whereKey($orders->pluck('product_id'))->pluck('id');
+
             foreach ($orders as $order) {
+                if (!$activeProductIds->contains($order->product_id)) {
+                    continue;
+                }
+
                 Product::whereKey($order->product_id)->increment('quantity', $order->quantity);
 
                 if ($order->nego_id) {
@@ -196,6 +206,19 @@ class CheckoutService
 
             return true;
         });
+    }
+
+    public function cancelAtGateway(string $receipt): void
+    {
+        try {
+            $status = MidtransTransaction::status($receipt);
+
+            if (isset($status->transaction_status)) {
+                MidtransTransaction::cancel($receipt);
+            }
+        } catch (\Exception $e) {
+            Log::warning("Midtrans cancel skipped for {$receipt}: " . $e->getMessage());
+        }
     }
 
     private function resolveNego(User $user, Product $product, ?int $negoId, bool $autoNego): ?Nego
