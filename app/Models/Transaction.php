@@ -11,12 +11,14 @@ class Transaction extends Model
         'total_price',
         'payment_method',
         'status',
+        'from_cart',
         'receipt',
         'link_payment',
     ];
 
     protected $casts = [
-        'total_price' => 'decimal:2'
+        'total_price' => 'decimal:2',
+        'from_cart' => 'boolean',
     ];
 
     public function user()

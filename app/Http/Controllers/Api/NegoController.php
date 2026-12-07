@@ -23,6 +23,18 @@ class NegoController extends Controller
             'nego_price' => 'required|numeric|min:0',
         ]);
         $product = Product::findOrFail($request->product_id);
+        if ((int) $product->user_id === (int) auth()->id()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You cannot negotiate your own product.',
+            ], 400);
+        }
+        if (auth()->user()->nego()->where('product_id', $product->id)->where('status', 'pending')->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You already have a pending negotiation for this product.',
+            ], 400);
+        }
         if (!$product->isNegotiable()) {
             return response()->json([
                 'success' => false,
@@ -63,7 +75,7 @@ class NegoController extends Controller
             $filter = explode(',', $filter);
             $filter = array_map('trim', $filter);
         }
-        $negos = auth()->user()->nego()->with('product')->whereIn('status', $filter ?: ['pending', 'accepted', 'rejected', 'cancelled'])->get();
+        $negos = auth()->user()->nego()->with('product.user')->latest()->whereIn('status', $filter ?: ['pending', 'accepted', 'rejected', 'cancelled', 'used'])->get();
 
         return response()->json([
             'success' => true,
@@ -96,6 +108,12 @@ class NegoController extends Controller
     public function cancelNego($id)
     {
         $nego = auth()->user()->nego()->findOrFail($id);
+        if (!in_array($nego->status, ['pending', 'accepted'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Only pending or accepted negotiations can be cancelled.',
+            ], 400);
+        }
         $nego->update(['status' => 'cancelled']);
 
         return response()->json([
@@ -123,7 +141,8 @@ class NegoController extends Controller
             ->whereHas('product', function ($query) {
                 $query->where('user_id', auth()->id());
             })
-            ->whereIn('status', $filter ?: ['pending', 'accepted', 'rejected', 'cancelled'])
+            ->whereIn('status', $filter ?: ['pending', 'accepted', 'rejected', 'cancelled', 'used'])
+            ->latest()
             ->get();
 
         return response()->json([

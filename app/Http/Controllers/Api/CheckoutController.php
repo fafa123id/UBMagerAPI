@@ -3,22 +3,23 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Order;
-use App\Models\Product;
+use App\Exceptions\CheckoutException;
 use App\Models\Transaction;
+use App\Services\CheckoutService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Midtrans\Config;
-use Midtrans\Snap;
 use Midtrans\Notification;
 use Midtrans\Transaction as MidtransTransaction;
 
 class CheckoutController extends Controller
 {
-    public function __construct()
+    private const PAY_METHODS = 'credit_card,bank_transfer,gopay,shopeepay,other_qris,alfamart,indomaret';
+
+    public function __construct(private CheckoutService $checkoutService)
     {
         // Set Midtrans configuration
         Config::$serverKey = config('midtrans.server_key');
@@ -30,10 +31,8 @@ class CheckoutController extends Controller
 
     /**
      * POST: /api/checkout
-     * 
-     * Checkout a product by user
-     * This endpoint allows the authenticated user to checkout a product.
-     * It validates the request, checks product availability, and processes the payment through Midtrans.
+     *
+     * Checkout a single product by user
      * @authenticated
      */
     public function checkout(Request $request)
@@ -43,166 +42,110 @@ class CheckoutController extends Controller
             'quantity' => 'required|integer|min:1',
             'address' => 'nullable|string|max:255',
             'nego_id' => 'nullable|integer|min:0',
-            'pay_method' => 'nullable|string|in:credit_card,bank_transfer,gopay,shopeepay,other_qris,alfamart,indomaret',
+            'pay_method' => 'nullable|string|in:' . self::PAY_METHODS,
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Validation error',
-                'errors' => $validator->errors()
-            ], 422);
+            return $this->validationError($validator);
         }
-        $enabledPayments = null;
-        if ($request->filled('pay_method')) {
-            $enabledPayments = [$request->pay_method];
-        }
+
         try {
-            DB::beginTransaction();
-            $user = Auth::user();
-            if ($request->nego_id) {
-                $nego = $user->nego()->find($request->nego_id);
-                if (!$nego || $nego->status !== 'accepted') {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Invalid or inactive negotiation'
-                    ], 400);
-                }
-                if ($nego->product_id != $request->product_id) {
-                    // Check if negotiation ID matches the product ID
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Negotiation ID does not match the request'
-                    ], 400);
-                }
-                $product = Product::findOrFail($nego->product_id);
-
-                $product->price = $nego->nego_price;
-            } else {
-                // Default product retrieval
-                $product = Product::findOrFail($request->product_id);
-            }
-
-
-            // Check stock
-            if ($product->quantity < $request->quantity) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Insufficient stock'
-                ], 400);
-            }
-
-            // Calculate total price
-            $totalPrice = $product->price * $request->quantity + (2000 + 1000);
-
-            // Generate unique transaction receipt
-            $receipt = 'TRX-' . time() . '-' . rand(1000, 9999);
-            // Create transaction
-            $transaction = Transaction::create([
-                'user_id' => $user->id,
-                'total_price' => $totalPrice,
-                'payment_method' => $request->pay_method ?? 'midtrans',
-                'status' => 'pending',
-                'receipt' => $receipt,
-            ]);
-
-            // Create order
-            $order = Order::create([
-                'user_id' => $user->id,
-                'transaction_id' => $transaction->id,
-                'product_id' => $product->id,
-                'quantity' => $request->quantity,
-                'total_price' => $totalPrice, // Menggunakan totalPrice yang sudah dihitung
-                'status' => 'pending',
-                'address' => $request->address ?? $user->address, // Gunakan alamat user jika tidak ada di request
-            ]);
-
-            // Prepare Midtrans transaction data
-            $transactionDetails = [
-                'order_id' => $receipt,
-                'gross_amount' => (int) $totalPrice,
-            ];
-
-            $itemDetails = [
-                [
-                    'id' => $product->id,
-                    'price' => (int) $product->price,
-                    'quantity' => $request->quantity,
-                    'name' => $product->name,
-                    "merchant_name" => $product->user->name,
-                    'category' => $product->category,
-                ],
-
-                [
-                    'id' => 'APP-FEE',
-                    'price' => 2000,
-                    'quantity' => 1,
-                    'name' => 'Biaya Aplikasi',
-                ],
-                [
-                    'id' => 'OTH-FEE',
-                    'price' => 1000,
-                    'quantity' => 1,
-                    'name' => 'Biaya Lain-lain',
-                ]
-            ];
-
-            $customerDetails = [
-                'first_name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone ?? '',
-            ];
-
-            $transactionData = [
-                'transaction_details' => $transactionDetails,
-                'item_details' => $itemDetails,
-                'customer_details' => $customerDetails,
-                'callbacks' => [
-                    'finish' => env('FRONTEND_URL') . "/order/" . $order->id,
-                ]
-            ];
-            if ($enabledPayments) {
-                $transactionData['enabled_payments'] = $enabledPayments;
-            }
-            // Get Snap redirect URL
-            $snapToken = Snap::getSnapToken($transactionData);
-            $paymentUrl = "https://app.sandbox.midtrans.com/snap/v2/vtweb/" . $snapToken;
-
-            // Update transaction with payment link
-            $transaction->update([
-                'link_payment' => $paymentUrl
-            ]);
-
-            // Reduce product stock
-            $product->decrement('quantity', $request->quantity);
-
-            DB::commit();
+            $data = $this->checkoutService->checkout(
+                Auth::user(),
+                [[
+                    'product_id' => (int) $request->product_id,
+                    'quantity' => (int) $request->quantity,
+                    'nego_id' => $request->nego_id ? (int) $request->nego_id : null,
+                ]],
+                $request->address,
+                $request->pay_method,
+            );
 
             return response()->json([
                 'success' => true,
                 'message' => 'Checkout successful',
-                'data' => [
-                    'transaction_id' => $transaction->id,
-                    'receipt' => $receipt,
-                    'total_price' => $totalPrice,
-                    'payment_url' => $paymentUrl,
-                    'snap_token' => $snapToken,
-                    'order' => [
-                        'id' => $order->id,
-                        'product_name' => $product->name,
-                        'quantity' => $request->quantity,
-                        'price' => $product->price,
-                    ]
-                ]
+                'data' => $data,
             ], 201);
+        } catch (CheckoutException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], $e->status());
         } catch (\Exception $e) {
-            DB::rollback();
+            Log::error('Checkout failed: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Checkout failed'], 500);
+        }
+    }
+
+    /**
+     * POST: /api/checkout/cart
+     *
+     * Checkout selected cart items (or the whole cart) in one transaction
+     * @authenticated
+     */
+    public function checkoutCart(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'cart_ids' => 'nullable|array|min:1',
+            'cart_ids.*' => 'integer|distinct',
+            'address' => 'nullable|string|max:255',
+            'pay_method' => 'nullable|string|in:' . self::PAY_METHODS,
+        ]);
+
+        if ($validator->fails()) {
+            return $this->validationError($validator);
+        }
+
+        $user = Auth::user();
+        $carts = $user->carts()
+            ->when($request->filled('cart_ids'), fn ($q) => $q->whereIn('id', $request->cart_ids))
+            ->get();
+
+        if ($carts->isEmpty()) {
+            return response()->json(['success' => false, 'message' => 'Cart is empty'], 400);
+        }
+
+        if ($request->filled('cart_ids') && $carts->count() !== count($request->cart_ids)) {
+            return response()->json(['success' => false, 'message' => 'Some cart items were not found'], 404);
+        }
+
+        try {
+            $data = DB::transaction(function () use ($user, $carts, $request) {
+                $data = $this->checkoutService->checkout(
+                    $user,
+                    $carts->map(fn ($cart) => [
+                        'product_id' => $cart->product_id,
+                        'quantity' => $cart->quantity,
+                    ])->all(),
+                    $request->address,
+                    $request->pay_method,
+                    true,
+                );
+
+                $user->carts()->whereIn('id', $carts->pluck('id'))->delete();
+
+                return $data;
+            });
 
             return response()->json([
-                'success' => false,
-                'message' => 'Checkout failed: ' . $e->getMessage()
-            ], 500);
+                'success' => true,
+                'message' => 'Checkout successful',
+                'data' => $data,
+            ], 201);
+        } catch (CheckoutException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], $e->status());
+        } catch (\Exception $e) {
+            Log::error('Cart checkout failed: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Checkout failed'], 500);
         }
+    }
+
+    private function validationError($validator)
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Validation error',
+            'errors' => $validator->errors(),
+        ], 422);
     }
 
     /**
@@ -234,55 +177,42 @@ class CheckoutController extends Controller
             Log::error("Amount mismatch for {$receipt}. Expected: {$transaction->total_price}, Received: {$grossAmount}");
             return response()->json(['message' => 'Amount mismatch'], 400);
         }
-        $order = $transaction->orders()->first();
-        if (!$order) {
+        if (!$transaction->orders()->exists()) {
             Log::error("Order not found for transaction: {$receipt}");
             return response()->json(['message' => 'Order not found'], 404);
         }
-        DB::beginTransaction();
-
         try {
-            if ($transactionStatus == 'capture') {
-                if ($fraudStatus == 'accept') {
-                    if ($transaction->status === 'cancelled') {
-                        Log::warning("Received capture notification for cancelled transaction: {$receipt}");
-                        return response()->json(['message' => 'Transaction already cancelled'], 200);
+            $result = DB::transaction(function () use ($transaction, $transactionStatus, $fraudStatus, $receipt) {
+                $transaction = Transaction::whereKey($transaction->id)->lockForUpdate()->first();
+                $isCancelled = $transaction->status === 'cancelled';
+                $isPaid = $transactionStatus === 'settlement'
+                    || ($transactionStatus === 'capture' && $fraudStatus === 'accept');
+                $isFailed = in_array($transactionStatus, ['deny', 'expire', 'cancel'], true)
+                    || ($transactionStatus === 'capture' && $fraudStatus === 'deny');
+
+                if ($isPaid) {
+                    if ($isCancelled) {
+                        Log::warning("Received payment notification for cancelled transaction: {$receipt}");
+                        return 'Transaction already cancelled';
                     }
                     $transaction->update(['status' => 'success']);
-                    $order->update(['status' => 'processing']);
-                } elseif ($fraudStatus == 'challenge') {
+                    $transaction->orders()->where('status', 'pending')->update(['status' => 'processing']);
+                } elseif ($transactionStatus === 'capture' && $fraudStatus === 'challenge') {
                     $transaction->update(['status' => 'challenge']);
-                    $order->update(['status' => 'pending_review']);
-                } elseif ($fraudStatus == 'deny') {
-                    $transaction->update(['status' => 'cancelled']);
-                    $order->update(['status' => 'cancelled']);
-                    $this->restoreProductStock($transaction);
+                    $transaction->orders()->update(['status' => 'pending_review']);
+                } elseif ($isFailed) {
+                    $this->checkoutService->cancel($transaction);
+                } elseif ($transactionStatus === 'pending' && !$isCancelled) {
+                    $transaction->update(['status' => 'pending']);
                 }
-            } elseif ($transactionStatus == 'settlement') {
-                if ($transaction->status === 'cancelled') {
-                    Log::warning("Received capture notification for cancelled transaction: {$receipt}");
-                    return response()->json(['message' => 'Transaction already cancelled'], 200);
-                }
-                $transaction->update(['status' => 'success']);
-                $order->update(['status' => 'processing']);
-            } elseif (
-                $transactionStatus == 'deny' ||
-                $transactionStatus == 'expire'
-            ) {
-                $transaction->orders()->update(['status' => 'cancelled']);
-                $transaction->update(['status' => 'cancelled', 'link_payment' => null]);
-                $this->restoreProductStock($transaction);
-            } elseif ($transactionStatus == 'pending') {
-                $transaction->update(['status' => 'pending']);
-            }
 
-            // Log status perubahan
-            Log::info("Transaction {$receipt} status updated to {$transaction->status}");
+                Log::info("Transaction {$receipt} status updated to {$transaction->fresh()->status}");
 
-            DB::commit();
-            return response()->json(['message' => 'OK'], 200);
+                return 'OK';
+            });
+
+            return response()->json(['message' => $result], 200);
         } catch (\Exception $e) {
-            DB::rollback();
             Log::error('Error processing notification: ' . $e->getMessage());
             return response()->json(['message' => 'Error processing notification'], 500);
         }
@@ -302,6 +232,7 @@ class CheckoutController extends Controller
     {
         try {
             $transaction = Transaction::with(['orders.product', 'user'])
+                ->where('user_id', Auth::id())
                 ->where('receipt', $receipt)
                 ->first();
 
@@ -321,12 +252,17 @@ class CheckoutController extends Controller
                     'status' => $transaction->status,
                     'payment_method' => $transaction->payment_method,
                     'link_payment' => $transaction->link_payment,
+                    'from_cart' => $transaction->from_cart,
                     'created_at' => $transaction->created_at,
                     'orders' => $transaction->orders->map(function ($order) {
                         return [
+                            'id' => $order->id,
+                            'product_id' => $order->product_id,
                             'product_name' => $order->product->name,
+                            'product_image' => $order->product->image1,
                             'quantity' => $order->quantity,
-                            'price' => $order->price,
+                            'price' => $order->quantity ? round($order->total_price / $order->quantity, 2) : 0,
+                            'total_price' => $order->total_price,
                             'status' => $order->status,
                         ];
                     })
@@ -371,12 +307,17 @@ class CheckoutController extends Controller
                         'status' => $transaction->status,
                         'payment_method' => $transaction->payment_method,
                         'link_payment' => $transaction->link_payment,
+                        'from_cart' => $transaction->from_cart,
                         'created_at' => $transaction->created_at,
                         'orders' => $transaction->orders->map(function ($order) {
                             return [
+                                'id' => $order->id,
+                                'product_id' => $order->product_id,
                                 'product_name' => $order->product->name,
+                                'product_image' => $order->product->image1,
                                 'quantity' => $order->quantity,
-                                'price' => $order->price,
+                                'price' => $order->quantity ? round($order->total_price / $order->quantity, 2) : 0,
+                                'total_price' => $order->total_price,
                                 'status' => $order->status,
                             ];
                         })
@@ -402,15 +343,6 @@ class CheckoutController extends Controller
     }
 
     /**
-     * Restore product stock when transaction failed
-     */
-    private function restoreProductStock($transaction)
-    {
-        foreach ($transaction->orders as $order) {
-            $order->product->increment('quantity', $order->quantity);
-        }
-    }
-    /**
      * GET: /api/transactions/cancel/{id}
      * 
      * Cancel a transaction
@@ -435,40 +367,30 @@ class CheckoutController extends Controller
             ], 400);
         }
 
-        DB::beginTransaction();
-
         try {
-            $transaction->orders()->update(['status' => 'cancelled']);
-            $transaction->update([
-                'status' => 'cancelled',
-                'link_payment' => null
-            ]);
-
-            $this->restoreProductStock($transaction);
-
-            DB::commit();
-
-            try {
-                $status = MidtransTransaction::status($transaction->receipt);
-
-                if (isset($status->transaction_status)) {
-                    MidtransTransaction::cancel($transaction->receipt);
-                }
-            } catch (\Exception $midtransError) {
-                Log::warning("Midtrans cancel skipped: " . $midtransError->getMessage());
-            }
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Transaction cancelled successfully'
-            ]);
+            $this->checkoutService->cancel($transaction);
         } catch (\Exception $e) {
-            DB::rollback();
+            Log::error('Cancel transaction failed: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to cancel transaction: ' . $e->getMessage()
+                'message' => 'Failed to cancel transaction'
             ], 500);
         }
+
+        try {
+            $status = MidtransTransaction::status($transaction->receipt);
+
+            if (isset($status->transaction_status)) {
+                MidtransTransaction::cancel($transaction->receipt);
+            }
+        } catch (\Exception $midtransError) {
+            Log::warning("Midtrans cancel skipped: " . $midtransError->getMessage());
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Transaction cancelled successfully'
+        ]);
     }
 
     /**

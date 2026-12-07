@@ -51,4 +51,8 @@ class Product extends Model
             ->where('user_id', auth()->id())
             ->exists();
     }
+    public function carts()
+    {
+        return $this->hasMany(Cart::class);
+    }
 }

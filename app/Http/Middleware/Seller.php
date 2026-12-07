@@ -30,6 +30,6 @@ class Seller
         
        
 
-        return response()->json(['message' => 'Access denied'], 401);
+        return response()->json(['message' => 'Access denied'], 403);
     }
 }

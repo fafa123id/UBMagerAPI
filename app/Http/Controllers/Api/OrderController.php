@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\Transaction;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 
@@ -20,23 +21,40 @@ class OrderController extends Controller
 
     public function downloadReceipt($receipt)
     {
-        $order = Order::with(['transaction', 'product.user', 'user'])
-            ->whereHas('transaction', function ($q) use ($receipt) {
-                $q->where('receipt', $receipt);
-            })
+        $transaction = Transaction::with(['orders.product.user', 'user'])
+            ->where('receipt', $receipt)
             ->firstOrFail();
-        if ($order->transaction->status !== 'success') {
+
+        $isBuyer = (int) $transaction->user_id === (int) auth()->id();
+        $orders = $isBuyer
+            ? $transaction->orders
+            : $transaction->orders->filter(fn ($order) => (int) $order->product?->user_id === (int) auth()->id())->values();
+
+        if ($orders->isEmpty()) {
+            abort(404);
+        }
+
+        if ($transaction->status !== 'success') {
             abort(403, 'Transaction is not successful, cannot generate receipt');
         }
-        $pdf = Pdf::loadView('pdf.receipt', compact('order'))
+
+        $subtotal = $orders->sum(fn ($order) => (float) $order->total_price);
+        $fees = $isBuyer ? (float) $transaction->total_price - $subtotal : 0;
+        $total = $subtotal + $fees;
+
+        $pdf = Pdf::loadView('pdf.receipt', compact('transaction', 'orders', 'isBuyer', 'subtotal', 'fees', 'total'))
             ->setPaper('a4');
 
-        return $pdf->download('Receipt-' . $order->transaction->receipt . '.pdf');
+        return $pdf->download('Receipt-' . $transaction->receipt . '.pdf');
     }
     public function index(Request $request)
     {
         // Get all orders for the authenticated user
-        $orders = auth()->user()->ordersThroughProducts()->get();
+        $orders = auth()->user()->ordersThroughProducts()
+            ->with(['product:id,name,image1,category,type', 'user:id,name,phone', 'transaction:id,receipt,status,payment_method'])
+            ->when($request->query('status'), fn ($q, $status) => $q->whereIn('orders.status', explode(',', $status)))
+            ->latest('orders.created_at')
+            ->get();
 
 
         return response()->json([

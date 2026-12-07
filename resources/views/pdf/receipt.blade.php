@@ -77,20 +77,15 @@ body{
     </div>
 
     <div>
-        <strong>Receipt ID:</strong> {{ $order->transaction->receipt }} <br>
-        <strong>Date:</strong> {{ $order->transaction->updated_at->format('d M Y H:i') }} <br>
-        <strong>Payment:</strong> {{ $order->transaction->payment_method }}
+        <strong>Receipt ID:</strong> {{ $transaction->receipt }} <br>
+        <strong>Date:</strong> {{ $transaction->updated_at->format('d M Y H:i') }} <br>
+        <strong>Payment:</strong> {{ $transaction->payment_method }}
     </div>
 
     <div class="section">
         <strong>Customer</strong><br>
-        {{ $order->user->name }} <br>
-        {{ $order->user->email }}
-    </div>
-
-    <div class="section">
-        <strong>Seller</strong><br>
-        {{ $order->product->user->name }}
+        {{ $transaction->user->name }} <br>
+        {{ $transaction->user->email }}
     </div>
 
     <div class="section">
@@ -100,35 +95,33 @@ body{
             <thead>
                 <tr>
                     <th>Item</th>
+                    <th>Seller</th>
                     <th>Qty</th>
                     <th>Price</th>
                     <th>Total</th>
                 </tr>
             </thead>
             <tbody>
-                <tr>
-                    <td>{{ $order->product->name }}</td>
-                    <td>{{ $order->quantity }}</td>
-                    <td>Rp {{ number_format($order->product->price) }}</td>
-                    <td>Rp {{ number_format($order->product->price * $order->quantity) }}</td>
-                </tr>
-                <tr>
-                    <td>Biaya Aplikasi</td>
-                    <td>1</td>
-                    <td>Rp 2.000</td>
-                    <td>Rp 2.000</td>
-                </tr>
-                <tr>
-                    <td>Biaya Lain</td>
-                    <td>1</td>
-                    <td>Rp 1.000</td>
-                    <td>Rp 1.000</td>
-                </tr>
+                @foreach ($orders as $order)
+                    <tr>
+                        <td>{{ $order->product->name }}</td>
+                        <td>{{ $order->product->user->name }}</td>
+                        <td>{{ $order->quantity }}</td>
+                        <td>Rp {{ number_format($order->quantity ? $order->total_price / $order->quantity : 0, 0, ',', '.') }}</td>
+                        <td>Rp {{ number_format($order->total_price, 0, ',', '.') }}</td>
+                    </tr>
+                @endforeach
+                @if ($isBuyer && $fees > 0)
+                    <tr>
+                        <td colspan="4">Biaya Aplikasi & Lainnya</td>
+                        <td>Rp {{ number_format($fees, 0, ',', '.') }}</td>
+                    </tr>
+                @endif
             </tbody>
         </table>
 
         <div class="total">
-            TOTAL : Rp {{ number_format($order->total_price) }}
+            TOTAL : Rp {{ number_format($total, 0, ',', '.') }}
         </div>
     </div>
 

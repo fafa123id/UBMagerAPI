@@ -35,7 +35,7 @@ Route::post('/refresh ', [AuthenticatedSessionController::class, 'refresh'])
 Route::get('/me', function () {
     return response(true,200);
 })->middleware(['auth:api']);
-Route::get('/be-mitra',[userController::class,'changeRole'])->middleware(['auth:api']);
+Route::post('/be-mitra', [\App\Http\Controllers\Api\MitraController::class, 'join'])->middleware(['auth:api']);
 
 Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect']);
 Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);

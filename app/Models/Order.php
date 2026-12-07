@@ -10,6 +10,7 @@ class Order extends Model
         'user_id',
         'transaction_id',
         'product_id',
+        'nego_id',
         'quantity',
         'total_price',
         'status',
@@ -33,6 +34,11 @@ class Order extends Model
     {
         return $this->belongsTo(Product::class); // ✅ pakai belongsTo, bukan hasOne
     }
+    public function nego()
+    {
+        return $this->belongsTo(Nego::class);
+    }
+
     public function isRated()
     {
         return $this->is_rated; // ✅ mengembalikan status apakah sudah di-rating

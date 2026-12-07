@@ -93,6 +93,37 @@ class ProductController extends Controller
         );
     }
 
+    public function options()
+    {
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'types' => $this->modelType,
+                'categories' => $this->modelCategory,
+            ],
+        ], 200);
+    }
+
+    public function myProducts(Request $request)
+    {
+        $request->validate([
+            'status' => 'sometimes|in:available,unavailable',
+            'query' => 'sometimes|nullable|string|max:100',
+        ]);
+
+        $products = auth()->user()->product()
+            ->with(['user', 'ratings'])
+            ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
+            ->when($request->query('query'), fn ($q, $query) => $q->where('name', 'like', '%' . $query . '%'))
+            ->latest()
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => ProductResource::collection($products),
+        ], 200);
+    }
+
     /**
      * GET: /api/product/{id}
      * 
@@ -184,7 +215,7 @@ class ProductController extends Controller
             'image2' => 'sometimes|nullable|image|mimes:jpeg,png,jpg|max:2048',
             'image3' => 'sometimes|nullable|image|mimes:jpeg,png,jpg|max:2048',
         ]);
-        $product = Product::findOrFail($id);
+        $product = auth()->user()->product()->findOrFail($id);
         if ($request->hasFile('image1')) {
             Storage::disk('s3')->delete($product->image1);
             $validated['image1'] = config('filesystems.disks.s3.url') . $request->file('image1')->store('images', 's3');

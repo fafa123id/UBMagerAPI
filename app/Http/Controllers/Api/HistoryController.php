@@ -62,11 +62,11 @@ class HistoryController extends Controller
     public function show($id)
     {
         // Get a specific transaction by ID for the authenticated user
-        $transaction = auth()->user()->transaction()->with(['orders.product.user', 'orders.transaction'])->findOrFail($id);
+        $order = auth()->user()->order()->with(['product.user', 'transaction.orders.product'])->findOrFail($id);
 
         return response()->json([
             'success' => true,
-            'data' => $transaction->orders->first(),
+            'data' => $order,
         ]);
     }
 }
