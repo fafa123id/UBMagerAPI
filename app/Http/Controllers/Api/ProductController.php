@@ -114,7 +114,7 @@ class ProductController extends Controller
         $products = auth()->user()->product()
             ->with(['user', 'ratings'])
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
-            ->when($request->query('query'), fn ($q, $query) => $q->where('name', 'like', '%' . $query . '%'))
+            ->when($request->query('query'), fn ($q, $query) => $q->whereLike('name', '%' . $query . '%'))
             ->latest()
             ->get();
 

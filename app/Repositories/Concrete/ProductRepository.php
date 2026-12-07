@@ -21,9 +21,9 @@ class ProductRepository implements ProductRepositoryInterface
         }
         if ($query) {
             $products->where(function ($q) use ($query) {
-                $q->where('name', 'like', '%' . $query . '%')
+                $q->whereLike('name', '%' . $query . '%')
                   ->orWhereHas('user', function ($userQuery) use ($query) {
-                      $userQuery->where('name', 'like', '%' . $query . '%');
+                      $userQuery->whereLike('name', '%' . $query . '%');
                   });
             });
         }

@@ -69,7 +69,7 @@ class SellerController extends Controller
             ->where('user_id', $seller->id)
             ->where('status', 'available')
             ->when($request->query('category'), fn ($q, $category) => $q->where('category', $category))
-            ->when($request->query('query'), fn ($q, $term) => $q->where('name', 'like', '%' . $term . '%'));
+            ->when($request->query('query'), fn ($q, $term) => $q->whereLike('name', '%' . $term . '%'));
 
         $total = (clone $query)->count();
 
