@@ -30,7 +30,7 @@ class GoogleAuthController extends Controller
         try {
             $googleUser = Socialite::driver('google')->stateless()->user();
         } catch (\Exception $e) {
-            return redirect(env('FRONTEND_URL') . '/auth/login');
+            return redirect(config('app.frontend_url') . '/auth/login?error=' . rawurlencode('Login Google gagal, silakan coba lagi.'));
         }
 
         $user = User::where('gmail', $googleUser->email)->first();
@@ -64,7 +64,7 @@ class GoogleAuthController extends Controller
                 false,                 // raw
                 'lax'                 // SameSite ('None' jika FE & API beda origin)
             );
-            return redirect(env('FRONTEND_URL'))->withCookie($cookie);
+            return redirect(config('app.frontend_url') . '/auth/callback')->withCookie($cookie);
         } catch (\Throwable $e) {
             return response()->json([
                 'message' => 'Terjadi kesalahan saat meminta token.',
