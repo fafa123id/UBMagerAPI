@@ -26,6 +26,7 @@ class ProductResource extends JsonResource
             'image2' => $this->image2,
             'image3' => $this->image3,
             'rating' => $this->ratings->isNotEmpty() ? (float) $this->ratings->avg('rating') : 0.0,
+            'sold' => $this->when(array_key_exists('sold_count', $this->resource->getAttributes()), fn () => (int) $this->sold_count),
             'created_at' => $this->created_at ? $this->created_at->toDateTimeString() : null,
             'updated_at' => $this->updated_at ? $this->updated_at->toDateTimeString() : null,
         ];

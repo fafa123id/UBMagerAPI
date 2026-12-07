@@ -32,3 +32,4 @@ require __DIR__ . '/Api/favorites.php';
 require __DIR__ . '/Api/analytics.php';
 require __DIR__ . '/Api/cart.php';
 require __DIR__ . '/Api/mitra.php';
+require __DIR__ . '/Api/seller.php';
