@@ -19,36 +19,54 @@ class HistoryController extends Controller
      */
     public function index(Request $request)
     {
-        $status = $request->query('status');
-        $page = $request->query('page');
-        $perpage = $request->query('perpage');
-        // Get all transactions for the authenticated user
-        $transactions = auth()->user()->transaction()->with(['orders.product.user', 'orders.transaction']);
-        if ($status) {
-            $transactions->whereHas('orders', function ($query) use ($status) {
-                $query->where('status', $status);
-            });
-        }
-        $allCount = $transactions->count();
-        if ($page && $perpage) {
-            $transactions = $transactions->skip(($page - 1) * $perpage)->take($perpage);
-        }
-        $transactions = $transactions->orderByDesc(Order::select('updated_at')
-            ->whereColumn('orders.transaction_id', 'transactions.id')
-            ->latest()
-            ->limit(1))->get();
+        $request->validate([
+            'status' => 'sometimes|nullable|string',
+            'page' => 'sometimes|integer|min:1',
+            'perpage' => 'sometimes|integer|min:1|max:50',
+        ]);
 
-        // Kumpulkan semua orders dari semua transaksi
-        $allOrders = $transactions->flatMap->orders;
+        $status = $request->query('status');
+        $page = (int) $request->query('page', 1);
+        $perpage = (int) $request->query('perpage', 5);
+
+        $query = auth()->user()->transaction()
+            ->with(['orders' => fn ($q) => $q->orderBy('id'), 'orders.product.user'])
+            ->when($status, fn ($q) => $q->whereHas('orders', fn ($o) => $o->where('status', $status)));
+
+        $total = (clone $query)->count();
+
+        $transactions = $query
+            ->orderByDesc(
+                Order::select('updated_at')
+                    ->whereColumn('orders.transaction_id', 'transactions.id')
+                    ->latest('updated_at')
+                    ->limit(1)
+            )
+            ->orderByDesc('id')
+            ->skip(($page - 1) * $perpage)
+            ->take($perpage)
+            ->get();
+
         return response()->json([
             'success' => true,
-            'data' => $allOrders,
+            'data' => $transactions->map(fn (Transaction $transaction) => [
+                'id' => $transaction->id,
+                'receipt' => $transaction->receipt,
+                'status' => $transaction->status,
+                'payment_method' => $transaction->payment_method,
+                'link_payment' => $transaction->link_payment,
+                'total_price' => $transaction->total_price,
+                'from_cart' => $transaction->from_cart,
+                'created_at' => $transaction->created_at,
+                'updated_at' => $transaction->updated_at,
+                'orders' => $transaction->orders,
+            ]),
             'meta' => [
-                'page' => $page ?? 1,
-                'perpage' => $perpage ?? 5,
-                'total' => $allCount,
-                'last_page' => ceil($allCount / ($perpage ?? 5)),
-            ]
+                'current_page' => $page,
+                'per_page' => $perpage,
+                'total' => $total,
+                'last_page' => max(1, (int) ceil($total / $perpage)),
+            ],
         ]);
     }
     /**
