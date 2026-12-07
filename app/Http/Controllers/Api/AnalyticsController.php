@@ -3,18 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Product;
-use App\Models\Rating;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
+use App\Services\HomeAnalyticsService;
 
 class AnalyticsController extends Controller
 {
-    public function index(Request $request)
+    public function index(HomeAnalyticsService $analytics)
     {
-       $data = Cache::get('analytics:home:v1');
-
-        return response()->json($data, 200);
+        return response()->json($analytics->get(), 200);
     }
     public function indexProfile()
     {

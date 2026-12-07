@@ -5,8 +5,6 @@ php artisan config:clear
 php artisan package:discover
 
 
-php artisan key:generate --force
-php artisan optimize:clear
 php artisan optimize
 
 
