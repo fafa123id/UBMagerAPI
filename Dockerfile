@@ -64,5 +64,5 @@ EXPOSE 9000
 CMD ["php-fpm"]
 
 FROM nginx:alpine AS web
-COPY nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=app /var/www/UBMagerAPI/public /var/www/UBMagerAPI/public
